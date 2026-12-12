@@ -122,6 +122,12 @@ jobs:
         working-directory: Sub-Store/backend
         run: pnpm test
 
+      - name: Normalize lockfile registry
+        if: steps.check.outputs.needed == 'true'
+        working-directory: sub-store-workers
+        run: |
+          sed -i -E 's#https?://(registry\.npmmirror\.com|mirrors\.tencent\.com/npm)/#https://registry.npmjs.org/#g' package-lock.json
+
       - name: Install workers deps
         if: steps.check.outputs.needed == 'true'
         working-directory: sub-store-workers
@@ -173,6 +179,10 @@ jobs:
           compatibility_date = "2024-09-23"
           compatibility_flags = ["nodejs_compat"]
 
+          [[routes]]
+          pattern = "sub-store.yycj.cc.cd"
+          custom_domain = true
+
           [[kv_namespaces]]
           binding = "SUB_STORE_DATA"
           id = "__KV_ID__"
@@ -197,58 +207,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx wrangler deploy
-
-      - name: Prepare Pages bundle
-        if: steps.check.outputs.needed == 'true'
-        working-directory: sub-store-workers
-        run: |
-          mkdir -p pages-dist
-          cp dist/worker.js pages-dist/_worker.js
-          cp dist/quickjs.wasm pages-dist/quickjs.wasm
-
-      - name: Deploy Pages
-        if: steps.check.outputs.needed == 'true'
-        working-directory: sub-store-workers
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          npx wrangler pages deploy pages-dist \
-            --project-name "${{ secrets.PAGES_PROJECT_NAME }}" \
-            --branch main \
-            --commit-message "upstream ${{ steps.upstream.outputs.version }}" \
-            --commit-dirty=true
-
-      - name: Set Pages environment variables
-        if: steps.check.outputs.needed == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PAGES_PROJECT_NAME: ${{ secrets.PAGES_PROJECT_NAME }}
-        run: |
-          echo "Setting SCRIPT_ENGINE=quickjs for Pages project: ${PAGES_PROJECT_NAME}"
-          RESP=$(curl -s -X PATCH \
-            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${PAGES_PROJECT_NAME}" \
-            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d '{
-              "deployment_configs": {
-                "production": {
-                  "env_vars": {
-                    "SCRIPT_ENGINE": {
-                      "value": "quickjs",
-                      "type": "plain_text"
-                    }
-                  }
-                }
-              }
-            }')
-          SUCCESS=$(echo "$RESP" | jq -r '.success // false')
-          if [ "$SUCCESS" = "true" ]; then
-            echo "Pages environment variables set successfully"
-          else
-            echo "::warning::Failed to set Pages environment variables: $(echo "$RESP" | jq -r '.errors // []')"
-          fi
 
       - name: Health check
         if: steps.check.outputs.needed == 'true'
